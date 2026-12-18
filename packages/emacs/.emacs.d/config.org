@@ -1,0 +1,372 @@
+#+TITLE: Emacs Configuration
+#+PROPERTY: header-args:emacs-lisp :tangle yes
+* Compatability
+
+MacOS ls does not have the ~--dired~ flag required for dired to work with it. GNU
+ls (which is compatible with dired) does expose such a flag and uses the =gls=
+binary---so we set our =ls= program to =gls=.
+
+#+begin_src emacs-lisp
+(when (eq system-type 'darwin)
+  (let ((gls (executable-find "gls")))
+    (when gls
+      (setq insert-directory-program gls
+            dired-use-ls-dired t)))
+  (setenv "MACOSX_DEPLOYMENT_TARGET" "27.0"))
+#+end_src
+
+When running as a GUI, emacs does not normally inherit your PATH. This fixes
+that; the issue only occurs on macOS and linux, so we enable it for mac (through
+~mac ns~) and linux (through ~x~).
+
+* Packages
+
+We use the builtin ~package~ and ~use-package~ to manage packages.
+
+#+begin_src emacs-lisp
+(require 'package)
+(package-initialize)
+
+(require 'use-package)
+#+end_src
+
+** Package sources
+*** MELPA
+The MELPA archives are used.
+#+begin_src emacs-lisp
+(add-to-list
+ 'package-archives
+ '("melpa" . "https://melpa.org/packages/") t)
+#+end_src
+** Packages
+*** Envrc
+Envrc is used to automatically load and unload =.envrc= files. To my knowledge, it
+uses =direnv= to achieve this; for functionality, that will need to be installed
+on ~PATH~.
+#+begin_src emacs-lisp
+(use-package envrc
+  :ensure t
+  :hook (after-init . envrc-global-mode))
+#+end_src
+*** Eldoc
+Eldoc is almost essential for learning (and using!) emacs. It provides the
+ability to open documentation in a split buffer.
+
+We configure it to prefer the doc buffer over the echo area where the buffer is
+already open, and to truncate the echo window if documentation is over five lines.
+#+begin_src emacs-lisp
+(use-package eldoc
+  :config
+  (setq eldoc-echo-area-prefer-doc-buffer t
+        eldoc-echo-area-use-multiline-p 5))
+#+end_src
+*** Vertico
+Vertico provides completion in minibuffers. It allows for very speedy
+use---autocompleting long names---and discovery, as it can be used to see all
+options that are available.
+
+We configure it to be more permissive and fuzzy in its matching (although not
+being a fuzzy matcher), ignoring case where available.
+#+begin_src emacs-lisp
+(use-package vertico
+  :ensure t
+  :config
+  (vertico-mode 1)
+  (setq read-file-name-completion-ignore-case t
+        read-buffer-completion-ignore-base t
+        completion-ignore-case t))
+#+end_src
+*** nCorfu
+Corfu provides a completion menu in buffers. This plugs into LSP, and also
+supports the english language, and words in the buffer.
+
+It is configured to only pop up when its bind is pressed.
+
+See the source for bindings. It only has functionality when its =M-TAB= bind is
+used.
+#+begin_src emacs-lisp
+(use-package corfu
+  :ensure t
+  :init
+  (global-corfu-mode)
+  :custom
+  (corfu-auto nil)
+  (corfu-cycle t)
+  (corfu-preselect 'prompt)
+  :bind
+  (:map corfu-map
+        ("TAB" . corfu-complete)
+        ("RET" . corfu-insert)))
+(global-set-key (kbd "M-TAB") #'completion-at-point)
+#+end_src
+*** Eglot
+Eglot is a language server interface. It hooks into both regular and treesitter
+modes for Python, C, and C++. It hooks into regular modes for Rust, JavaScript,
+and TypeScript. I should fix this to hook into treesitter modes for all
+languages, and to hook into more languages.
+#+begin_src emacs-lisp
+(use-package eglot
+  :ensure nil
+  :hook ((python-mode . eglot-ensure)
+         (python-ts-mode . eglot-ensure)
+
+         (c-mode . eglot-ensure)
+         (c-ts-mode . eglot-ensure)
+
+         (c++-mode . eglot-ensure)
+         (c++-ts-mode . eglot-ensure)
+
+         (rust-mode . eglot-ensure)
+         (js-mode . eglot-ensure)
+         (typescript-mode . eglot-ensure))
+  :config
+  (setq eglot-autoshutdown t))
+#+end_src
+*** Orderless
+Orderless changes search to work by matching multiple space-separated fragments,
+instead of exact text. For instance, "ins pac" matches for
+"package-menu-mark-install".
+#+begin_src emacs-lisp
+(use-package orderless
+  :ensure t
+  :config
+  (setq completion-styles '(basic orderless))
+  (setq completion-category-overrides '((file (styles basic partial-completion)))))
+#+end_src
+*** Cape
+Cape adds various things to completion. It works with Corfu to provide files,
+elisp, and words existing in the current buffer.
+#+begin_src emacs-lisp
+(use-package cape
+  :ensure t
+  :init
+  (add-to-list 'completion-at-point-functions
+               #'cape-dabbrev)
+  (add-to-list 'completion-at-point-functions
+               #'cape-file)
+  (add-to-list 'completion-at-point-functions
+               #'cape-elisp-block))
+#+end_src
+*** Which key
+Provides pop-up menus after pressing part of a keybind showing possible
+continuances and the functions (or menus) that they would call into.
+#+begin_src emacs-lisp
+(use-package which-key
+  :ensure t
+  :config
+  (which-key-mode 1)
+  (setq which-key-idle-delay 0.5))
+#+end_src
+*** Magit
+Magit is a git interface and porcelain.
+
+It is bound to open its status menu on =C-x g=.
+#+begin_src emacs-lisp
+(use-package magit
+  :ensure t
+  :bind
+  ("C-x g" . magit-status))
+#+end_src
+* Configuration
+** Custom
+We use a separate ~custom-file~ to avoid cluttering any other =.el= files. Also, I
+suspect that if it tried to mess with the =init.el=, anything set by custom would
+be lost on re-tangle.
+#+begin_src emacs-lisp
+(setq custom-file "~/.emacs.d/emacs-custom.el")
+#+end_src
+** Tree sitter
+Tree sitter is enhanced syntax highlighting, using the syntax trees of the
+language instead of guessing off text. It provides different major modes for
+supported languages: instead of ~LANG-mode~, ~LANG-ts-mode~ is used.
+
+This automatically promotes modes into their treesitter modes---whenever you
+enter a mapped mode, you instead enter its treesitter mode.
+#+begin_src emacs-lisp
+(when (treesit-available-p)
+  (setq major-mode-remap-alist
+        '((python-mode . python-ts-mode)
+          (c-mode . c-ts-mode)
+          (c++-mode . c++-ts-mode)
+          (javascript-mode . javascript-ts-mode)
+          (json-mode . json-ts-mode))))
+#+end_src
+* Source dump
+
+#+begin_src emacs-lisp
+(setq completion-category-defaults nil)
+(setq completion-category-overrides
+      '((eglot (styles orderless))))
+
+(use-package marginalia
+  :ensure t
+  :config
+  (marginalia-mode 1))
+
+(use-package consult
+  :ensure t
+
+  :hook (completion-list-mode . consult-preview-at-point-mode))
+
+;; Org mode
+(use-package org
+  :ensure nil
+  :hook (org-mode . visual-line-mode)
+  :config
+  ;; Indentation
+  (setq org-startup-indented t
+        org-hide-emphasis-markers t
+        org-startup-folded 'content
+
+        ;; Code block editing
+        org-src-fontify-natively t
+        org-src-tab-acts-natively t
+        org-src-preserve-indentation t
+        org-edit-src-content-indentation 0
+
+        org-todo-keywords
+        '((sequence "TODO(t)" "IN-PROGRESS(i)" "|" "DONE(d)"))
+
+        org-agenda-files '("~/org/agenda/")
+
+        org-log-done 'time))
+
+;; Org babel
+(with-eval-after-load 'org
+  (org-babel-do-load-languages
+   'org-babel-load-languages
+   '((python . t)
+     (C . t))))
+
+;; Org export
+(use-package ox-md
+  :ensure nil)
+
+(use-package ox-html
+  :ensure nil)
+
+(use-package ox-latex
+  :ensure nil)
+
+(use-package pdf-tools
+  :ensure t
+  :config
+  (pdf-tools-install))
+
+(use-package saveplace
+  :init
+  (save-place-mode 1)
+  :custom
+  (save-place-file (expand-file-name "places" user-emacs-directory)))
+
+(use-package uv-mode
+  :ensure t
+  :hook (python-base-mode . uv-mode-auto-activate-hook))
+
+(use-package markdown-mode
+  :ensure t
+  :mode ("README\\.md\\'" . gfm-mode)
+  :init (setq markdown-command "multimarkdown"))
+
+
+(use-package web-mode
+  :ensure t
+  :mode ("\\.html\\'" . web-mode)
+  :config
+  ;; Django template engine
+  (setq web-mode-engines-alist
+        '(("django" . "\\.html\\'"))
+
+        ;; Indentation
+        web-mode-markup-indent-offset 4
+        web-mode-code-indent-offset 4
+        web-mode-css-indent-offset 4
+
+        ;; Editing behaviour
+        web-mode-enable-auto-pairing t
+        web-mode-enable-current-element-highlight t))
+
+(use-package apheleia
+  :ensure t)
+
+(setf (alist-get 'isort apheleia-formatters)
+      '("isort" "--stdout" "-"))
+(setf (alist-get 'python-mode apheleia-mode-alist)
+      '(isort black))
+(setf (alist-get 'python-ts-mode apheleia-mode-alist)
+      '(isort black))
+
+(apheleia-global-mode +1)
+
+(use-package markdown-ts-mode
+  :ensure nil
+  :mode ("\\.md\\'" "\\.mdx\\'" "\\.markdown\\'")
+  :config
+  (require 'markdown-ts-mode-x))
+
+(use-package odin-ts-mode
+  :vc (:url "https://github.com/Sampie159/odin-ts-mode"
+            :rev :newest)
+  :mode ("\\.odin\\'" . odin-ts-mode))
+
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               '(odin-ts-mode . ("ols"))))
+
+(add-hook 'odin-ts-mode-hook #'eglot-ensure)
+
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               '(python-base-mode . ("uv" "run" "basedpyright-langserver" "--stdio"))))
+
+;; Org keybindings
+(global-set-key (kbd "C-c a") #'org-agenda)
+(global-set-key (kbd "C-c c") #'org-capture)
+
+;; Disable GUI elements
+(when window-system
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (menu-bar-mode -1))
+
+(global-display-line-numbers-mode t)
+(setq visible-bell t)
+(load-theme 'tango-dark t)
+
+;; Indentation
+(setq-default indent-tabs-mode nil)
+(setq-default tab-width 4)
+
+;; Parens
+(show-paren-mode 1)
+(electric-pair-mode 1)
+
+;; Scrolling
+(setq scroll-conservatively 10
+      scroll-margin 5)
+
+;; Backups
+(setq make-backup-files nil
+      auto-save-default nil)
+
+;; Highlight trailing whitespace
+(add-hook 'prog-mode-hook
+          (lambda ()
+            (setq show-trailing-whitespace t)))
+
+;; Always follow symlinks; don't ask
+(setq vc-follow-symlinks 1)
+
+(setq-default fill-column 80)
+(add-hook 'org-mode-hook 'auto-fill-mode)
+(put 'set-goal-column 'disabled nil)
+
+(defun indent-whole-buffer ()
+  (interactive)
+  (save-excursion
+    (save-restriction
+      (indent-region (point-min) (point-max)))))
+
+(global-set-key (kbd "C-c i") 'indent-whole-buffer)
+(global-set-key (kbd "C-c w") 'whitespace-cleanup)
+#+end_src
